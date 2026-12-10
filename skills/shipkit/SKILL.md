@@ -1,5 +1,5 @@
 ---
-name: ship
+name: shipkit
 description: Publish a project from a local folder to a public GitHub repo and a crates.io, npm or PyPI release with the `ship` CLI, safely and step by step. Use when the user wants to publish, release, ship, open-source, tag, version-bump or put a project on GitHub, crates.io, npm or PyPI, set up CI or trusted publishing, or check that a published package installs.
 ---
 
