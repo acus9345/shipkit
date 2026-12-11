@@ -6,6 +6,10 @@ and this project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The Claude Code skill is now named `shipkit` (was `ship`), so it no longer clashes with a `/ship` command. The `ship` CLI is unchanged.
+
 ## [0.3.0] - 2026-10-26
 
 ### Added
