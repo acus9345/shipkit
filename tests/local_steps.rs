@@ -212,3 +212,46 @@ fn helpers_validate_input_and_install_tool_is_gated() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["plan"]["actions"][0]["kind"], "skip");
 }
+
+#[test]
+fn scaffold_uses_the_web_url_and_names_the_language() {
+    let sb = Sandbox::new("urls");
+    for (reg, manifest, language) in [("crates.io", "Cargo.toml", "Rust"), ("npm", "package.json", "JavaScript"), ("pypi", "pyproject.toml", "Python")] {
+        for (i, url) in ["git@github.com:o/demo.git", "https://github.com/o/demo/"].iter().enumerate() {
+            let dir = sb.project(&format!("demo-{language}-{i}"));
+            let (code, v) = sb.ship(&dir, &["scaffold", "--registry", reg, "--repo-url", url]);
+            assert_eq!(code, 0, "{v}");
+            let text = fs::read_to_string(dir.join(manifest)).unwrap();
+            assert!(text.contains(if reg == "npm" { "\"git+https://github.com/o/demo.git\"" } else { "\"https://github.com/o/demo\"" }), "{text}");
+            assert!(text.contains(&format!("a small {language} project.")), "{text}");
+        }
+    }
+}
+
+#[test]
+fn bump_never_replaces_a_changelog_it_cannot_read() {
+    let sb = Sandbox::new("badlog");
+    let dir = sb.project("demo-badlog");
+    sb.ship(&dir, &["scaffold", "--target", "repo"]);
+    // Windows-1252, as older editors save it: `é` is one byte, which is not UTF-8.
+    let old = b"# Changelog\n\n## [Unreleased]\n\n- caf\xe9\n".to_vec();
+    fs::write(dir.join("CHANGELOG.md"), &old).unwrap();
+    let (code, v) = sb.ship(&dir, &["bump", "--version", "0.2.0", "--notes", "New"]);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["error"]["code"], "E_IO");
+    assert_eq!(fs::read(dir.join("CHANGELOG.md")).unwrap(), old);
+    assert!(fs::read_to_string(dir.join("Cargo.toml")).unwrap().contains("version = \"0.1.0\""));
+}
+
+#[test]
+fn bump_keeps_a_comment_after_the_version() {
+    let sb = Sandbox::new("comment");
+    let dir = sb.project("demo-comment");
+    sb.ship(&dir, &["scaffold", "--target", "repo"]);
+    let manifest = fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+    let manifest = manifest.replace("version = \"0.1.0\"", "version = \"0.1.0\" # also in docs");
+    fs::write(dir.join("Cargo.toml"), &manifest).unwrap();
+    let (code, v) = sb.ship(&dir, &["bump", "--version", "0.2.0-rc.10", "--notes", "New"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(fs::read_to_string(dir.join("Cargo.toml")).unwrap(), manifest.replace("0.1.0", "0.2.0-rc.10"));
+}

@@ -106,7 +106,8 @@ pub fn record_release(text: &str, version: &str, date: &str, notes: Option<&str>
     while s.contains("\n\n\n") {
         s = s.replace("\n\n\n", "\n\n");
     }
-    Ok(s.trim_end().to_string() + "\n")
+    let s = s.trim_end().to_string() + "\n";
+    Ok(if text.contains("\r\n") { s.replace('\n', "\r\n") } else { s })
 }
 
 fn format_notes(notes: &str) -> String {
@@ -148,6 +149,13 @@ mod tests {
         );
         assert_eq!(notes_for(&out, "0.1.1").unwrap(), "### Fixed\n\n- A bug.");
         assert!(notes_for(&out, "Unreleased").is_none());
+    }
+
+    #[test]
+    fn keeps_windows_line_ends() {
+        let out = record_release(&LOG.replace('\n', "\r\n"), "0.1.1", "2026-10-26", Some("a\nb")).unwrap();
+        assert_eq!(out.replace("\r\n", "\n"), record_release(LOG, "0.1.1", "2026-10-26", Some("a\nb")).unwrap());
+        assert_eq!(out.matches('\n').count(), out.matches("\r\n").count());
     }
 
     #[test]

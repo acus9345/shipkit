@@ -228,15 +228,17 @@ pub mod toml_lite {
         let mut out = String::with_capacity(toml.len());
         let mut done = false;
         for line in toml.split_inclusive('\n') {
-            let t = line.trim();
+            let body = strip_comment(line);
+            let t = body.trim();
             if t.starts_with('[') {
                 current = t.trim_matches(|c| c == '[' || c == ']').trim().to_string();
             } else if !done && current == section {
                 if let Some(rest) = t.strip_prefix(key) {
                     if rest.trim_start().starts_with('=') && unquote(rest.trim_start()[1..].trim()).is_some() {
                         let indent = &line[..line.len() - line.trim_start().len()];
-                        let nl = if line.ends_with("\r\n") { "\r\n" } else if line.ends_with('\n') { "\n" } else { "" };
-                        out.push_str(&format!("{indent}{key} = \"{value}\"{nl}"));
+                        // The spaces, comment and line end after the value.
+                        let after = &line[body.trim_end().len()..];
+                        out.push_str(&format!("{indent}{key} = \"{value}\"{after}"));
                         done = true;
                         continue;
                     }
@@ -266,6 +268,12 @@ pub mod toml_lite {
             let out = set_str(T, "package", "version", "0.2.0").unwrap();
             assert_eq!(out, T.replace("0.1.0", "0.2.0"));
             assert!(set_str(T, "package", "publish", "x").is_none());
+        }
+
+        #[test]
+        fn set_keeps_comments() {
+            let t = "[package] # mine\nversion = \"0.1.0\"  # also in README\r\nname = \"x\"\n";
+            assert_eq!(set_str(t, "package", "version", "0.2.0").unwrap(), t.replace("0.1.0", "0.2.0"));
         }
 
         #[test]

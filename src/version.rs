@@ -2,6 +2,7 @@
 
 use crate::error::{Code, Result, ShipError};
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +28,12 @@ impl Version {
         let s = s.trim();
         let core_and_pre = s.split('+').next().unwrap_or(s); // build metadata is ignored
         let (core, pre) = match core_and_pre.split_once('-') {
-            Some((c, p)) if !p.is_empty() => (c, Some(p.to_string())),
+            // Dot-separated, non-empty, letters digits and `-`, as SemVer has it.
+            Some((c, p))
+                if p.split('.').all(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) =>
+            {
+                (c, Some(p.to_string()))
+            }
             Some(_) => return Err(bad()),
             None => (core_and_pre, None),
         };
@@ -65,8 +71,30 @@ impl Version {
         }
         match (&self.pre, &other.pre) {
             (None, Some(_)) => true,
-            (Some(x), Some(y)) => x > y,
+            (Some(x), Some(y)) => pre_cmp(x, y).is_gt(),
             _ => false,
+        }
+    }
+}
+
+/// SemVer precedence of two pre-releases: identifier by identifier, numbers as
+/// numbers (`rc.10` after `rc.9`) and before words, and the longer one last.
+fn pre_cmp(a: &str, b: &str) -> Ordering {
+    let number = |s: &str| s.bytes().all(|c| c.is_ascii_digit()).then(|| s.trim_start_matches('0').to_string());
+    let (mut x, mut y) = (a.split('.'), b.split('.'));
+    loop {
+        let (p, q) = match (x.next(), y.next()) {
+            (Some(p), Some(q)) => (p, q),
+            (p, q) => return p.is_some().cmp(&q.is_some()),
+        };
+        let order = match (number(p), number(q)) {
+            (Some(m), Some(n)) => m.len().cmp(&n.len()).then(m.cmp(&n)),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => p.cmp(q),
+        };
+        if order.is_ne() {
+            return order;
         }
     }
 }
@@ -94,7 +122,7 @@ mod tests {
         assert_eq!(v("1.2.3").to_string(), "1.2.3");
         assert_eq!(v("0.1.0-rc.1").to_string(), "0.1.0-rc.1");
         assert_eq!(v("1.0.0+build.5").to_string(), "1.0.0");
-        for bad in ["1.2", "1.2.3.4", "01.2.3", "a.b.c", "1.2.3-", ""] {
+        for bad in ["1.2", "1.2.3.4", "01.2.3", "a.b.c", "1.2.3-", "1.2.3-rc 1", "1.2.3-rc..1", "1.2.3-\"x", ""] {
             assert!(Version::parse(bad).is_err(), "{bad}");
         }
     }
@@ -114,5 +142,11 @@ mod tests {
         assert!(v("1.0.0").is_newer_than(&v("1.0.0-rc.1")));
         assert!(!v("1.0.0").is_newer_than(&v("1.0.0")));
         assert!(!v("0.9.9").is_newer_than(&v("1.0.0")));
+        // The order SemVer gives as its example, plus a two-digit number.
+        let order = ["alpha", "alpha.1", "alpha.beta", "beta", "beta.2", "beta.11", "rc.1", "rc.9", "rc.10"];
+        for w in order.windows(2) {
+            let (a, b) = (v(&format!("1.0.0-{}", w[0])), v(&format!("1.0.0-{}", w[1])));
+            assert!(b.is_newer_than(&a) && !a.is_newer_than(&b), "{w:?}");
+        }
     }
 }

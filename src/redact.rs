@@ -102,7 +102,8 @@ pub fn find(text: &str) -> Vec<Hit> {
 }
 
 /// A PEM private key header: five dashes, `BEGIN `, an uppercase label ending
-/// in `PRIVATE KEY` (e.g. `RSA PRIVATE KEY`), then five dashes.
+/// in `PRIVATE KEY` (e.g. `RSA PRIVATE KEY`; `PRIVATE KEY BLOCK` for PGP), then
+/// five dashes.
 fn private_key_header(text: &str) -> Option<Hit> {
     const HEAD: &str = "-----BEGIN ";
     for (start, _) in text.match_indices(HEAD) {
@@ -110,7 +111,8 @@ fn private_key_header(text: &str) -> Option<Hit> {
         let label_len = rest
             .find(|c: char| !(c.is_ascii_uppercase() || c == ' '))
             .unwrap_or(rest.len());
-        if rest[..label_len].ends_with("PRIVATE KEY") && rest[label_len..].starts_with("-----") {
+        let label = &rest[..label_len];
+        if (label.ends_with("PRIVATE KEY") || label.ends_with("PRIVATE KEY BLOCK")) && rest[label_len..].starts_with("-----") {
             let end = start + HEAD.len() + label_len + "-----".len();
             return Some(Hit { kind: "private_key", start, end });
         }
@@ -174,6 +176,13 @@ mod tests {
         let h = find(&s);
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].kind, "private_key");
+    }
+
+    #[test]
+    fn pgp_private_key_detected() {
+        let key = |kind: &str| format!("-----BEGIN PGP {kind} KEY BLOCK-----");
+        assert_eq!(find(&key("PRIVATE"))[0].kind, "private_key");
+        assert!(find(&key("PUBLIC")).is_empty());
     }
 
     #[test]

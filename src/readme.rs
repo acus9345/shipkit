@@ -56,7 +56,9 @@ pub fn commands(readme: &str, bin: &str) -> Commands {
             out.skipped.push(skip(line, "unbalanced quotes"));
             continue;
         };
-        if args.iter().skip(1).any(|a| RISKY_WORDS.contains(&a.as_str())) {
+        // `--publish` and `--delete=x` say the same as `publish` and `delete`.
+        let word = |a: &str| a.trim_start_matches('-').split('=').next().unwrap_or("").to_string();
+        if args.iter().skip(1).any(|a| RISKY_WORDS.contains(&a.as_str()) || RISKY_WORDS.contains(&word(a).as_str())) {
             out.skipped.push(skip(line, "looks outward or destructive"));
             continue;
         }
@@ -116,6 +118,13 @@ mod tests {
         assert_eq!(c.run, vec![vec!["demo".to_string(), "--help".into()], vec!["demo".into(), "greet".into(), "big world".into()]]);
         let reasons: Vec<&str> = c.skipped.iter().map(|s| s.reason.as_str()).collect();
         assert_eq!(reasons, ["does not start with `demo`", "looks outward or destructive", "uses shell syntax"]);
+    }
+
+    #[test]
+    fn risky_words_count_as_flags_too() {
+        let c = commands("```sh\ndemo sync --delete\ndemo --publish=now\ndemo -v\ndemo --releases\n```\n", "demo");
+        assert_eq!(c.skipped.len(), 2, "{c:?}");
+        assert_eq!(c.run, [["demo", "-v"], ["demo", "--releases"]]);
     }
 
     #[test]

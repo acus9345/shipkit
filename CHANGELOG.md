@@ -9,6 +9,19 @@ and this project uses [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The Claude Code skill is now named `shipkit` (was `ship`), so it no longer clashes with a `/ship` command. The `ship` CLI is unchanged.
+- `ship verify` also skips README commands that carry a risky word as a flag (`--publish`, `--delete=x`), not only as a word.
+
+### Fixed
+
+- `ship bump` no longer replaces a `CHANGELOG.md` it can't read (one that isn't UTF-8) with an empty one; it stops with `E_IO`.
+- `ship bump` accepts a comment after the version or the section header in `Cargo.toml` and `pyproject.toml`, and keeps it.
+- `ship bump` keeps Windows line endings in `CHANGELOG.md`.
+- `ship bump --version` orders pre-releases as SemVer does, so `rc.10` counts as newer than `rc.9`, and refuses pre-release names SemVer doesn't allow.
+- The secret scan finds quoted secrets assigned with a type (`API_KEY: &str = "..."`), with `:=` or `=>`, or after another key on the line, PGP private keys, and secrets in UTF-16 text files (Windows PowerShell's `>` writes those).
+- `ship verify --from repo` finds the built executable when `CARGO_TARGET_DIR` or a cargo config moves cargo's target folder.
+- A command that times out is stopped together with the programs it started; before, `ship` waited for those to end by themselves.
+- A failed publish starts the 24-hour cooldown only when the registry answered 429, not when "429" is part of a file size in the output.
+- `ship scaffold` writes the plain `https://github.com/owner/repo` URL when `--repo-url` is an ssh URL or ends in `/`, and the default description names JavaScript or Python for npm and PyPI projects.
 
 ## [0.3.0] - 2026-10-26
 

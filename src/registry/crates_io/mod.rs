@@ -241,7 +241,7 @@ impl Registry for CratesIo {
 
     fn is_rate_limited(&self, output: &str) -> bool {
         let o = output.to_ascii_lowercase();
-        o.contains("429") || o.contains("too many requests") || o.contains("rate limit") || o.contains("published too many")
+        o.contains("status 429") || o.contains("too many requests") || o.contains("rate limit") || o.contains("published too many")
     }
 
     fn package_url(&self, name: &str, version: &str) -> String {
@@ -270,7 +270,9 @@ impl Registry for CratesIo {
     }
 
     fn build_release_cmds(&self, dir: &Path) -> Vec<Cmd> {
-        vec![Cmd::new("cargo", &["build", "--release"]).cwd(dir).timeout(LONG)]
+        // Named, because CARGO_TARGET_DIR or a cargo config can move the default
+        // folder away from where `built_bin_cmd` looks.
+        vec![Cmd::new("cargo", &["build", "--release", "--target-dir", "target"]).cwd(dir).timeout(LONG)]
     }
 
     fn built_bin_cmd(&self, dir: &Path, bin: &str) -> Cmd {
@@ -337,6 +339,13 @@ mod tests {
         assert!(!has_key_in_section("[other]\ntoken = \"x\"\n", "registry", "token"));
         assert!(!has_key_in_section("[registry]\ntokens = 1\n", "registry", "token"));
         assert!(!has_key_in_section("", "registry", "token"));
+    }
+
+    #[test]
+    fn rate_limit_needs_the_status_not_the_digits() {
+        let r = CratesIo;
+        assert!(r.is_rate_limited("error: the remote server responded with an error (status 429 Too Many Requests): You have published too many crates"));
+        assert!(!r.is_rate_limited("Packaged 12 files, 429.1KiB (120.3KiB compressed)\nerror: failed to verify package tarball"));
     }
 
     #[test]

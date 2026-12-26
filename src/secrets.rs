@@ -46,6 +46,7 @@ pub fn scan(dir: &Path, files: &[String]) -> Report {
             continue;
         }
         let Ok(bytes) = std::fs::read(&path) else { continue };
+        let bytes = utf16_to_utf8(&bytes).unwrap_or(bytes);
         if bytes.iter().take(8192).any(|b| *b == 0) {
             r.skipped.push(serde_json::json!({ "file": f, "reason": "binary" }));
             continue;
@@ -59,6 +60,18 @@ pub fn scan(dir: &Path, files: &[String]) -> Report {
         }
     }
     r
+}
+
+/// UTF-16 text with a byte order mark, which Windows PowerShell's `>` writes,
+/// as UTF-8. Its zero bytes would otherwise make it look binary.
+fn utf16_to_utf8(bytes: &[u8]) -> Option<Vec<u8>> {
+    let unit: fn([u8; 2]) -> u16 = match bytes.get(..2)? {
+        [0xFF, 0xFE] => u16::from_le_bytes,
+        [0xFE, 0xFF] => u16::from_be_bytes,
+        _ => return None,
+    };
+    let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|c| unit([c[0], c[1]])).collect();
+    Some(String::from_utf16_lossy(&units).into_bytes())
 }
 
 /// Kinds of secrets on one line (deduplicated).
@@ -107,12 +120,25 @@ const PLACEHOLDERS: &[&str] = &[
 /// api_key, ...) where the literal looks random enough to be a real credential.
 fn generic_assignment(line: &str) -> bool {
     let lower = line.to_ascii_lowercase();
-    let Some(key_pos) = SECRET_KEYS.iter().filter_map(|k| lower.find(k)).min() else {
-        return false;
-    };
-    let after = &line[key_pos..];
-    let Some(op) = after.find(['=', ':']) else { return false };
-    let rest = after[op + 1..].trim_start();
+    SECRET_KEYS.iter().any(|k| lower.match_indices(k).any(|(at, _)| random_literal(assigned(&line[at..]))))
+}
+
+/// What is assigned to the name `after` starts with: the text after its `=`,
+/// `:`, `:=` or `=>`, or after the `=` that follows a type (`key: &str = ...`).
+fn assigned(after: &str) -> &str {
+    let Some(op) = after.find(['=', ':']) else { return "" };
+    let rest = after[op + 1..].trim_start_matches(['=', '>']).trim_start();
+    // `key: Type =`, not the parameters of a function named after the key.
+    if after[op..].starts_with(':') && !rest.starts_with(['"', '\'']) && !after[..op].contains(['(', ',', '.']) {
+        if let Some(i) = rest.find(['=', '"', ',', ';', '(', ')', '{', '}']).filter(|&i| rest[i..].starts_with('=')) {
+            return rest[i + 1..].trim_start();
+        }
+    }
+    rest
+}
+
+/// Does `rest` start with a quoted literal that looks random enough?
+fn random_literal(rest: &str) -> bool {
     let Some(q) = rest.chars().next().filter(|c| *c == '"' || *c == '\'') else {
         return false;
     };
@@ -158,6 +184,35 @@ mod tests {
         assert!(!generic_assignment("token_source: Option<String>,"));
         assert!(!generic_assignment("password = \"short\""));
         assert!(!generic_assignment("let token = \"abcdefghijklmnop\";"));
+        // With a type, Go's `:=`, a hash rocket, and after another key.
+        for line in [
+            format!("const API_KEY: &str = \"{pw}\";"),
+            format!("static TOKEN: &'static str = \"{pw}\";"),
+            format!("const password: string = '{pw}';"),
+            format!("password := \"{pw}\""),
+            format!(":password => \"{pw}\","),
+            format!("token_url = \"https://x.io\", password = \"{pw}\""),
+        ] {
+            assert!(generic_assignment(&line), "{line}");
+        }
+        assert!(!generic_assignment(&format!("fn f(token: Option<String>, name: \"{pw}\")")));
+        assert!(!generic_assignment(&format!("fn tokens(text: string, family: Family = \"{pw}\")")));
+        assert!(!generic_assignment(&format!("token: String, // see name = \"{pw}\"")));
+    }
+
+    #[test]
+    fn utf16_files_are_scanned() {
+        let dir = crate::project::TempDir::new("ship-utf16").unwrap();
+        let text = format!("key: ghp_{}\r\n", "Ab1".repeat(12));
+        for (name, bom, bytes) in [
+            ("le.txt", [0xFF, 0xFE], text.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>()),
+            ("be.txt", [0xFE, 0xFF], text.encode_utf16().flat_map(u16::to_be_bytes).collect()),
+        ] {
+            std::fs::write(dir.path().join(name), [&bom[..], &bytes].concat()).unwrap();
+            let r = scan(dir.path(), &[name.to_string()]);
+            assert_eq!(r.findings.len(), 1, "{name}: {r:?}");
+            assert_eq!((r.findings[0].line, r.findings[0].kind.as_str()), (1, "github_token"));
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ use serde_json::json;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Environment applied to every child so no tool ever stops to prompt
@@ -158,18 +159,8 @@ pub fn run(cmd: &Cmd, log: &Logger) -> Result<Output> {
         Err(e) => return Err(e.into()),
     };
 
-    let mut out_pipe = child.stdout.take().expect("piped stdout");
-    let mut err_pipe = child.stderr.take().expect("piped stderr");
-    let out_t = std::thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = out_pipe.read_to_end(&mut b);
-        b
-    });
-    let err_t = std::thread::spawn(move || {
-        let mut b = Vec::new();
-        let _ = err_pipe.read_to_end(&mut b);
-        b
-    });
+    let out_pipe = Capture::start(child.stdout.take().expect("piped stdout"));
+    let err_pipe = Capture::start(child.stderr.take().expect("piped stderr"));
 
     let deadline = started + cmd.timeout.unwrap_or(DEFAULT_TIMEOUT);
     let mut timed_out = false;
@@ -179,14 +170,17 @@ pub fn run(cmd: &Cmd, log: &Logger) -> Result<Output> {
         }
         if Instant::now() >= deadline {
             timed_out = true;
-            let _ = child.kill();
+            kill_tree(&mut child);
             break child.wait().ok();
         }
         std::thread::sleep(Duration::from_millis(25));
     };
 
-    let stdout = String::from_utf8_lossy(&out_t.join().unwrap_or_default()).into_owned();
-    let stderr = String::from_utf8_lossy(&err_t.join().unwrap_or_default()).into_owned();
+    // A process the command started can hold the pipes open after it is gone,
+    // so the output is waited for only this long, not until they close.
+    let until = Instant::now() + PIPE_GRACE;
+    let stdout = out_pipe.finish(until);
+    let stderr = err_pipe.finish(until);
     let out = Output {
         code: status.and_then(|s| s.code()),
         stdout,
@@ -204,6 +198,52 @@ pub fn run(cmd: &Cmd, log: &Logger) -> Result<Output> {
         }),
     );
     Ok(out)
+}
+
+const PIPE_GRACE: Duration = Duration::from_secs(5);
+
+/// Reads a pipe on its own thread, keeping what has arrived so far.
+struct Capture {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    reader: std::thread::JoinHandle<()>,
+}
+
+impl Capture {
+    fn start(mut pipe: impl Read + Send + 'static) -> Capture {
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&bytes);
+        let reader = std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            while let Ok(n @ 1..) = pipe.read(&mut buf) {
+                if let Ok(mut b) = sink.lock() {
+                    b.extend_from_slice(&buf[..n]);
+                }
+            }
+        });
+        Capture { bytes, reader }
+    }
+
+    /// Everything read once the pipe closes, or what there is at `until`.
+    fn finish(self, until: Instant) -> String {
+        while !self.reader.is_finished() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.bytes.lock().map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default()
+    }
+}
+
+/// Stop a command that ran out of time. On Windows a `.cmd` shim (npm) runs in
+/// a shell whose children outlive it, so the whole tree is ended.
+fn kill_tree(child: &mut std::process::Child) {
+    if cfg!(windows) {
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    let _ = child.kill();
 }
 
 fn missing_tool(cmd: &Cmd, log: &Logger) -> ShipError {
@@ -350,6 +390,21 @@ mod tests {
         for bad in ["http://x.io", "file:///c:/x", "https://x.io/&calc", "https://x.io/\"a", "javascript:alert(1)"] {
             assert!(open_url_cmd(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A shell that starts another program, as npm's `.cmd` shim does.
+    #[test]
+    fn a_timeout_ends_the_command_and_what_it_started() {
+        let cmd = if cfg!(windows) {
+            Cmd::new("cmd", &["/c", "echo started& ping -n 30 127.0.0.1"])
+        } else {
+            Cmd::new("sh", &["-c", "echo started; sleep 30; true"])
+        };
+        let t = Instant::now();
+        let out = run(&cmd.timeout(Duration::from_secs(1)), &Logger::null()).unwrap();
+        assert!(out.timed_out && !out.success());
+        assert!(out.stdout.starts_with("started"), "{out:?}");
+        assert!(t.elapsed() < Duration::from_secs(15), "took {:?}", t.elapsed());
     }
 
     #[test]

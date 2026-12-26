@@ -44,7 +44,14 @@ impl Bump {
         let (reg, info) = registry::resolve_existing(self.registry.as_deref(), &ctx.dir)?;
         let current = Version::parse(&info.version)?;
         let log_path = ctx.dir.join("CHANGELOG.md");
-        let text = std::fs::read_to_string(&log_path).unwrap_or_else(|_| changelog::HEADER.to_string());
+        let text = match std::fs::read_to_string(&log_path) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => changelog::HEADER.to_string(),
+            // Never start a new file over one that is there but can't be read.
+            Err(e) => {
+                return Err(ShipError::new(Code::Io, format!("cannot read CHANGELOG.md: {e}; save it as UTF-8 first")));
+            }
+        };
         let noop = |to: &Version, why: String| Edits { from: current.to_string(), to: to.to_string(), files: vec![], noop: Some(why) };
 
         let target = match (&self.level, &self.version) {

@@ -48,24 +48,34 @@ impl Scaffold {
         };
         reg.validate_name(&name)
             .map_err(|why| ShipError::new(Code::Input, format!("invalid package name `{name}`: {why}")))?;
-        if let Some(url) = &self.repo_url {
-            if github::parse_github_url(url).is_none() {
-                return Err(ShipError::new(Code::Input, format!("`{url}` is not a GitHub repository URL")));
-            }
-        }
+        // Any accepted form (ssh, trailing slash, `.git`) becomes the plain web URL.
+        let repo_url = match &self.repo_url {
+            Some(url) => match github::parse_github_url(url) {
+                Some((owner, repo)) => Some(format!("https://github.com/{owner}/{repo}")),
+                None => return Err(ShipError::new(Code::Input, format!("`{url}` is not a GitHub repository URL"))),
+            },
+            None => None,
+        };
         let identity = project::git_identity(&ctx.dir, &ctx.log);
         let description = self
             .description
             .clone()
             .or_else(|| existing.as_ref().and_then(|i| i.description.clone()))
-            .unwrap_or_else(|| format!("{name}: a small Rust project."))
+            .unwrap_or_else(|| {
+                let language = match reg.id() {
+                    "npm" => "JavaScript",
+                    "pypi" => "Python",
+                    _ => "Rust",
+                };
+                format!("{name}: a small {language} project.")
+            })
             .replace(['\r', '\n'], " ");
         let today = log::today();
         let p = NewProject {
             name: name.clone(),
             description,
             author: identity.as_ref().map(|(n, e)| format!("{n} <{e}>")),
-            repo_url: self.repo_url.clone().map(|u| u.trim_end_matches(".git").to_string()),
+            repo_url,
             target: self.target.unwrap_or_default(),
             cli: self.cli,
             private: self.private,

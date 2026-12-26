@@ -303,7 +303,7 @@ impl Registry for PyPi {
 
     fn is_rate_limited(&self, output: &str) -> bool {
         let o = output.to_ascii_lowercase();
-        o.contains(" 429") || o.contains("too many requests") || o.contains("rate limit")
+        o.contains("429 client error") || o.contains("too many requests") || o.contains("rate limit")
     }
 
     fn package_url(&self, name: &str, version: &str) -> String {

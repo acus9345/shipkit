@@ -262,7 +262,7 @@ impl Registry for Npm {
 
     fn is_rate_limited(&self, output: &str) -> bool {
         let o = output.to_ascii_lowercase();
-        o.contains("e429") || o.contains(" 429") || o.contains("too many requests") || o.contains("rate limit")
+        o.contains("e429") || o.contains("too many requests") || o.contains("rate limit")
     }
 
     fn needs_approval(&self, output: &str) -> bool {
@@ -617,6 +617,13 @@ mod tests {
         assert!(files[0].1.contains("\"y\": \"1.0.0\""));
         assert_eq!(files[1].1.matches("1.1.0").count(), 2);
         assert!(files[1].1.contains("\"node_modules/y\": {\"version\": \"1.0.0\"}"));
+    }
+
+    #[test]
+    fn rate_limit_needs_the_status_not_the_digits() {
+        assert!(Npm.is_rate_limited("npm error code E429"));
+        assert!(Npm.is_rate_limited("npm error 429 Too Many Requests - PUT https://registry.npmjs.org/x"));
+        assert!(!Npm.is_rate_limited("npm notice unpacked size: 429.1 kB\nnpm error code E403"));
     }
 
     #[test]
