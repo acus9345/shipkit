@@ -23,7 +23,7 @@ say yes, and a `/ship-setup` command. There is no MCP server.
 [publish-pilot-mcp](https://github.com/acus9345/publish-pilot-mcp) does the same job as an MCP
 server. What each one costs:
 
-| | publish-pilot-mcp 0.4.0 | shipkit 0.3.0 |
+| | publish-pilot-mcp 0.4.0 | shipkit 0.4.0 |
 |---|---|---|
 | **Tokens per turn** | About 2,400 for the tool list (in Claude Code it loads only when needed) | About 100 for the skill description, plus about 1,500 when the skill loads |
 | **Runtime** | Node, and a server that stays running | One static binary, run once per step |
